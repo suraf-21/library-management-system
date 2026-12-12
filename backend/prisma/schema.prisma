@@ -1,0 +1,301 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  LIBRARIAN
+  MEMBER
+}
+
+enum MembershipStatus {
+  ACTIVE
+  SUSPENDED
+  INACTIVE
+}
+
+enum CopyStatus {
+  AVAILABLE
+  BORROWED
+  RESERVED
+  DAMAGED
+  LOST
+  MAINTENANCE
+}
+
+enum LoanStatus {
+  ACTIVE
+  RETURNED
+  LOST
+}
+
+enum ReservationStatus {
+  PENDING
+  READY_FOR_PICKUP
+  FULFILLED
+  CANCELLED
+  EXPIRED
+}
+
+enum FineStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  WAIVED
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+  OTHER
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique @db.VarChar(255)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  fullName     String   @map("full_name") @db.VarChar(150)
+  role         UserRole @default(MEMBER)
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  member               Member?
+  notifications        Notification[]
+  auditLogs            AuditLog[]
+  issuedLoans          Loan[]         @relation("IssuedLoans")
+  returnedLoans        Loan[]         @relation("ReturnedLoans")
+  recordedFinePayments FinePayment[]  @relation("RecordedPayments")
+
+  @@index([role])
+  @@map("users")
+}
+
+model Member {
+  id               String           @id @default(uuid()) @db.Uuid
+  userId           String           @unique @map("user_id") @db.Uuid
+  memberCode       String           @unique @map("member_code") @db.VarChar(32)
+  phone            String?          @db.VarChar(40)
+  address          String?          @db.VarChar(255)
+  membershipStatus MembershipStatus @default(ACTIVE) @map("membership_status")
+  maxActiveLoans   Int?             @map("max_active_loans")
+  joinedAt         DateTime         @default(now()) @map("joined_at")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  loans        Loan[]
+  reservations Reservation[]
+  fines        Fine[]
+
+  @@index([membershipStatus])
+  @@map("members")
+}
+
+model Category {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique @db.VarChar(100)
+  slug        String   @unique @db.VarChar(120)
+  description String?  @db.Text
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  books Book[]
+
+  @@map("categories")
+}
+
+model Author {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @db.VarChar(150)
+  bio       String?  @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  books BookAuthor[]
+
+  @@index([name])
+  @@map("authors")
+}
+
+model Book {
+  id            String   @id @default(uuid()) @db.Uuid
+  title         String   @db.VarChar(255)
+  subtitle      String?  @db.VarChar(255)
+  isbn          String?  @unique @db.VarChar(20)
+  description   String?  @db.Text
+  publisher     String?  @db.VarChar(150)
+  publishedYear Int?     @map("published_year")
+  language      String   @default("English") @db.VarChar(50)
+  pageCount     Int?     @map("page_count")
+  coverImageUrl String?  @map("cover_image_url") @db.VarChar(500)
+  isFeatured    Boolean  @default(false) @map("is_featured")
+  isArchived    Boolean  @default(false) @map("is_archived")
+  categoryId    String   @map("category_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  category     Category      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  authors      BookAuthor[]
+  copies       BookCopy[]
+  reservations Reservation[]
+
+  @@index([categoryId, isArchived])
+  @@index([isFeatured, isArchived])
+  @@index([title])
+  @@map("books")
+}
+
+model BookAuthor {
+  bookId   String @map("book_id") @db.Uuid
+  authorId String @map("author_id") @db.Uuid
+
+  book   Book   @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  author Author @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@id([bookId, authorId])
+  @@map("book_authors")
+}
+
+model BookCopy {
+  id             String     @id @default(uuid()) @db.Uuid
+  bookId         String     @map("book_id") @db.Uuid
+  copyCode       String     @unique @map("copy_code") @db.VarChar(40)
+  status         CopyStatus @default(AVAILABLE)
+  conditionNotes String?    @map("condition_notes") @db.VarChar(255)
+  acquiredAt     DateTime   @default(now()) @map("acquired_at")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  book  Book   @relation(fields: [bookId], references: [id], onDelete: Restrict)
+  loans Loan[]
+
+  @@index([bookId, status])
+  @@map("book_copies")
+}
+
+model Loan {
+  id           String     @id @default(uuid()) @db.Uuid
+  bookCopyId   String     @map("book_copy_id") @db.Uuid
+  memberId     String     @map("member_id") @db.Uuid
+  issuedById   String     @map("issued_by_id") @db.Uuid
+  returnedById String?    @map("returned_by_id") @db.Uuid
+  status       LoanStatus @default(ACTIVE)
+  borrowedAt   DateTime   @default(now()) @map("borrowed_at")
+  dueDate      DateTime   @map("due_date")
+  returnedAt   DateTime?  @map("returned_at")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  bookCopy   BookCopy @relation(fields: [bookCopyId], references: [id], onDelete: Restrict)
+  member     Member   @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  issuedBy   User     @relation("IssuedLoans", fields: [issuedById], references: [id], onDelete: Restrict)
+  returnedBy User?    @relation("ReturnedLoans", fields: [returnedById], references: [id], onDelete: Restrict)
+  fine       Fine?
+
+  @@index([memberId, status])
+  @@index([bookCopyId, status])
+  @@index([status, dueDate])
+  @@map("loans")
+}
+
+model Reservation {
+  id            String            @id @default(uuid()) @db.Uuid
+  bookId        String            @map("book_id") @db.Uuid
+  memberId      String            @map("member_id") @db.Uuid
+  status        ReservationStatus @default(PENDING)
+  queuePosition Int               @map("queue_position")
+  expiresAt     DateTime?         @map("expires_at")
+  fulfilledAt   DateTime?         @map("fulfilled_at")
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
+
+  book   Book   @relation(fields: [bookId], references: [id], onDelete: Restrict)
+  member Member @relation(fields: [memberId], references: [id], onDelete: Restrict)
+
+  @@index([bookId, status, queuePosition])
+  @@index([memberId, status])
+  @@map("reservations")
+}
+
+model Fine {
+  id         String     @id @default(uuid()) @db.Uuid
+  loanId     String     @unique @map("loan_id") @db.Uuid
+  memberId   String     @map("member_id") @db.Uuid
+  amountDue  Decimal    @map("amount_due") @db.Decimal(10, 2)
+  amountPaid Decimal    @default(0) @map("amount_paid") @db.Decimal(10, 2)
+  status     FineStatus @default(UNPAID)
+  reason     String     @db.VarChar(255)
+  assessedAt DateTime   @default(now()) @map("assessed_at")
+  updatedAt  DateTime   @updatedAt @map("updated_at")
+
+  loan     Loan          @relation(fields: [loanId], references: [id], onDelete: Restrict)
+  member   Member        @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  payments FinePayment[]
+
+  @@index([memberId, status])
+  @@map("fines")
+}
+
+model FinePayment {
+  id            String        @id @default(uuid()) @db.Uuid
+  fineId        String        @map("fine_id") @db.Uuid
+  recordedById  String?       @map("recorded_by_id") @db.Uuid
+  amount        Decimal       @db.Decimal(10, 2)
+  method        PaymentMethod @default(CASH)
+  referenceNote String?       @map("reference_note") @db.VarChar(255)
+  paidAt        DateTime      @default(now()) @map("paid_at")
+  createdAt     DateTime      @default(now()) @map("created_at")
+
+  fine       Fine  @relation(fields: [fineId], references: [id], onDelete: Restrict)
+  recordedBy User? @relation("RecordedPayments", fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@index([fineId])
+  @@map("fine_payments")
+}
+
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  title     String    @db.VarChar(160)
+  message   String    @db.Text
+  isRead    Boolean   @default(false) @map("is_read")
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String   @db.VarChar(100)
+  entityType String   @map("entity_type") @db.VarChar(60)
+  entityId   String   @map("entity_id") @db.VarChar(64)
+  metadata   Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model LibrarySetting {
+  id          String   @id @default(uuid()) @db.Uuid
+  key         String   @unique @db.VarChar(100)
+  value       String   @db.VarChar(255)
+  description String?  @db.VarChar(255)
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("library_settings")
+}
